@@ -48,6 +48,10 @@ a:focus-visible, summary:focus-visible, [tabindex]:focus-visible {
 .wrap { max-width: 1200px; margin: 0 auto; padding: 24px 20px 48px; }
 h2 { margin: 0 0 12px; font-size: 1.5rem; line-height: 1.3; }
 h3 { margin: 20px 0 8px; font-size: 1.2rem; line-height: 1.3; }
+.tabs { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 20px; }
+.tab[aria-selected="true"] { background: #0f2540; color: #ffffff; border-color: #0f2540; }
+.panel[hidden], .page[hidden] { display: none; }
+.page-filter { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; margin: 0 0 16px; }
 .cards { display: flex; flex-wrap: wrap; gap: 12px; margin: 0 0 20px; padding: 0; list-style: none; }
 .card {
   background: #ffffff;
@@ -171,13 +175,13 @@ export function renderWcagReport(run: StoredRun): string {
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>WCAG level report</title>
+  <title>WCAG report</title>
   <style>${CSS}</style>
 </head>
 <body data-generated="${generated}">
   <a class="skip" href="#summary">Skip to summary</a>
   <header class="banner">
-    <h1>MigraLens WCAG level checker</h1>
+    <h1>WCAG report</h1>
     <ul class="meta">
       <li>WCAG ${escapeHtml(run.wcagVersion)}</li>
       <li>axe-core ${escapeHtml(run.axeVersion || "unknown")}</li>
@@ -187,7 +191,12 @@ export function renderWcagReport(run: StoredRun): string {
     </ul>
   </header>
   <main class="wrap">
-    <section id="summary" aria-labelledby="summary-heading">
+    <nav class="tabs" role="tablist" aria-label="Report views">
+      <button class="tab" type="button" id="tab-summary" role="tab" data-tab="summary" aria-selected="true" aria-controls="summary">Summary</button>
+      <button class="tab" type="button" id="tab-observations" role="tab" data-tab="observations" aria-selected="false" aria-controls="observations">Observations</button>
+      <button class="tab" type="button" id="tab-details" role="tab" data-tab="details" aria-selected="false" aria-controls="details">Details</button>
+    </nav>
+    <section id="summary" class="panel" data-panel="summary" role="tabpanel" aria-labelledby="tab-summary">
       <h2 id="summary-heading">Summary</h2>
       <ul class="cards">
         <li class="card"><strong>${counts.below}</strong> Below A</li>
@@ -206,7 +215,6 @@ export function renderWcagReport(run: StoredRun): string {
             <th scope="col">Issues to fix for next level</th>
             <th scope="col">All failing rules</th>
             <th scope="col">Needs review (next level)</th>
-            <th scope="col">Trend</th>
           </tr>
         </thead>
         <tbody>
@@ -218,10 +226,11 @@ export function renderWcagReport(run: StoredRun): string {
         <p><button type="button" id="save-manual-marks">Save manual marks</button> Downloads <span class="selector">manual-checks.json</span>. Put that file in the scan output folder before the next run.</p>
       </div>
     </section>
-    ${run.pages.map((page, index) => renderPage(page, index)).join("\n")}
+    ${renderIssues(run.pages)}
+    ${renderDetails(run.pages)}
   </main>
   <footer class="footer">
-    <a href="#summary">Back to summary</a>
+    <a href="#summary" data-show-tab="summary">Back to summary</a>
   </footer>
   <script>${REPORT_SCRIPT}</script>
 </body>
@@ -241,40 +250,104 @@ function countLevels(pages: AssessedPage[]): { below: number; a: number; aa: num
 
 function summaryRow(page: AssessedPage, index: number): string {
   const href = `#page-${index + 1}`;
-  const trend = page.trend
-    ? `${escapeHtml(displayLevel(page.trend.previousLevel))} → ${escapeHtml(displayLevel(page.currentLevel))}`
-    : "first scan";
   return `<tr>
-    <td><a href="${href}">${escapeHtml(page.name)}</a><br><span class="url">${escapeHtml(page.url)}</span></td>
+    <td><a href="${href}" data-open-page="${escapeHtml(page.url)}">${escapeHtml(pagePath(page.url))}</a></td>
     <td>${badge(page.currentLevel)}</td>
     <td>${page.nextLevel ? badge(page.nextLevel) : "—"}</td>
     <td>${escapeHtml(nextStepSummary(page))}</td>
     <td>${failingRuleCount(page)}</td>
     <td>${reviewCountForNext(page)}</td>
-    <td>${trend}</td>
   </tr>`;
+}
+
+function renderIssues(pages: AssessedPage[]): string {
+  const failures = groupFailures(pages);
+  const reviews = groupReviews(pages);
+  return `<section id="observations" class="panel" data-panel="observations" role="tabpanel" aria-labelledby="tab-observations" hidden>
+    <h2>Observations</h2>
+    <h3>Failing rules (${failures.length})</h3>
+    ${renderObservationTable(
+      ["Observation", "Level", "Impact", "Pages", "Elements"],
+      failures.map(failureRow),
+      "No failing rules."
+    )}
+    <h3>Needs review (${reviews.length})</h3>
+    ${renderObservationTable(
+      ["Observation", "Level", "Pages"],
+      reviews.map(reviewRow),
+      "Nothing was flagged for review."
+    )}
+  </section>`;
+}
+
+function renderObservationTable(headers: string[], rows: string[], empty: string): string {
+  if (rows.length === 0) {
+    return `<p>${escapeHtml(empty)}</p>`;
+  }
+  const head = headers.map((header) => `<th scope="col">${escapeHtml(header)}</th>`).join("");
+  return `<table>
+    <thead><tr>${head}</tr></thead>
+    <tbody>
+      ${rows.join("\n")}
+    </tbody>
+  </table>`;
+}
+
+function failureRow(group: FailureGroup): string {
+  return `<tr>
+    <td>${escapeHtml(group.help)}</td>
+    <td>${badge(group.level)}</td>
+    <td><span class="impact impact-${escapeHtml(group.impact)}">${escapeHtml(group.impact)}</span></td>
+    <td>${escapeHtml(group.pages.map((page) => page.path).join(", "))}</td>
+    <td>${group.elementCount}</td>
+  </tr>`;
+}
+
+function reviewRow(group: ReviewGroup): string {
+  return `<tr>
+    <td>${escapeHtml(group.help)}</td>
+    <td>${badge(group.level)}</td>
+    <td>${escapeHtml(group.pages.map((page) => page.path).join(", "))}</td>
+  </tr>`;
+}
+
+function renderDetails(pages: AssessedPage[]): string {
+  const options = pages
+    .map((page) => `<option value="${escapeHtml(page.url)}">${escapeHtml(pagePath(page.url))}</option>`)
+    .join("\n");
+  return `<section id="details" class="panel" data-panel="details" role="tabpanel" aria-labelledby="tab-details" hidden>
+    <h2>Page details</h2>
+    <div class="page-filter">
+      <label for="page-filter">Page
+        <select id="page-filter" data-page-filter>
+          <option value="all">All pages</option>
+          ${options}
+        </select>
+      </label>
+    </div>
+    ${pages.map((page, index) => renderPage(page, index)).join("\n")}
+  </section>`;
 }
 
 function renderPage(page: AssessedPage, index: number): string {
   const id = `page-${index + 1}`;
   if (page.currentLevel === "Error") {
-    return `<section class="page" id="${id}" aria-labelledby="${id}-title">
-      <h2 id="${id}-title">${escapeHtml(page.name)}</h2>
-      <p>${escapeHtml(page.url)}</p>
+    return `<section class="page" id="${id}" aria-labelledby="${id}-title" data-page-url="${escapeHtml(page.url)}">
+      <h2 id="${id}-title">${escapeHtml(pagePath(page.url))}</h2>
       <p>${badge("Error")} ${escapeHtml(page.error ?? "Unknown error")}</p>
-      <p><a href="#summary">Back to summary</a></p>
+      <p><a href="#summary" data-show-tab="summary">Back to summary</a></p>
     </section>`;
   }
   const shot = page.screenshot
-    ? `<img class="shot" src="${escapeHtml(page.screenshot)}" alt="${escapeHtml(`Screenshot of ${page.name}`)}">`
+    ? `<img class="shot" src="${escapeHtml(page.screenshot)}" alt="${escapeHtml(`Screenshot of ${pagePath(page.url)}`)}">`
     : "";
   const reviews = [...page.review.A, ...page.review.AA, ...page.review.AAA];
   const manual = [...page.manualOnly.A, ...page.manualOnly.AA, ...page.manualOnly.AAA];
   return `<section class="page" id="${id}" aria-labelledby="${id}-title" data-page-url="${escapeHtml(page.url)}">
     <div class="page-top">
       <div class="page-copy">
-        <h2 id="${id}-title">${escapeHtml(page.title || page.name)}</h2>
-        <p><a href="${escapeHtml(page.url)}">${escapeHtml(page.url)}</a></p>
+        <h2 id="${id}-title"><a href="${escapeHtml(page.url)}">${escapeHtml(pagePath(page.url))}</a></h2>
+        ${page.title ? `<p>${escapeHtml(page.title)}</p>` : ""}
         <p>Current status: ${badge(page.currentLevel)}${page.nextLevel ? ` → next target ${badge(page.nextLevel)}` : ""}</p>
         <p data-confirmed data-automated="${escapeHtml(page.currentLevel)}">Confirmed level: <strong data-confirmed-value>${escapeHtml(displayLevel(page.confirmedLevel))}</strong>. Manual fails: <strong data-manual-fails>${manualFailCount(page)}</strong>.</p>
         <h3>Level journey</h3>
@@ -282,7 +355,7 @@ function renderPage(page: AssessedPage, index: number): string {
           ${journeyItems(page.currentLevel)}
         </ol>
         <table>
-          <caption class="visually-hidden">Failing rules and needs-review counts for ${escapeHtml(page.name)}</caption>
+          <caption class="visually-hidden">Failing rules and needs-review counts for ${escapeHtml(pagePath(page.url))}</caption>
           <thead>
             <tr>
               <th scope="col">Level</th>
@@ -296,7 +369,6 @@ function renderPage(page: AssessedPage, index: number): string {
             <tr><th scope="row">AAA</th><td>${page.counts.AAA}</td><td>${page.counts.reviewAAA}</td></tr>
           </tbody>
         </table>
-        ${renderTrend(page)}
       </div>
       ${shot}
     </div>
@@ -313,17 +385,8 @@ function renderPage(page: AssessedPage, index: number): string {
       <summary>Best-practice findings, not WCAG failures (${page.bestPractice.length})</summary>
       ${page.bestPractice.length === 0 ? "<p>None.</p>" : page.bestPractice.map(renderIssue).join("\n")}
     </details>
-    <p><a href="#summary">Back to summary</a></p>
+    <p><a href="#summary" data-show-tab="summary">Back to summary</a></p>
   </section>`;
-}
-
-function renderTrend(page: AssessedPage): string {
-  if (!page.trend) {
-    return "<p>Trend: first scan.</p>";
-  }
-  const fixed = page.trend.fixedIssues.length ? page.trend.fixedIssues.map(escapeHtml).join(", ") : "none";
-  const added = page.trend.newIssues.length ? page.trend.newIssues.map(escapeHtml).join(", ") : "none";
-  return `<p>Trend: ${escapeHtml(displayLevel(page.trend.previousLevel))} → ${escapeHtml(displayLevel(page.currentLevel))}. Previous scan ${escapeHtml(page.trend.previousScan || "unknown")}. Rules fixed: ${fixed}. New rules: ${added}.</p>`;
 }
 
 function renderConfirm(page: AssessedPage): string {
@@ -360,20 +423,10 @@ function renderStep(target: Level, issues: Issue[], elementCount: number, index:
 }
 
 function renderIssue(issue: Issue): string {
-  const more = issue.count - issue.nodes.length;
   const criteria = issue.sc.map((item) => `${item.num} ${item.name}`).join(", ");
   const help = issue.helpUrl
     ? `<p><a href="${escapeHtml(issue.helpUrl)}">How to fix</a></p>`
     : "";
-  const nodes = issue.nodes
-    .map(
-      (node, index) => `<li>
-        <span class="selector">${escapeHtml(node.target || "(no selector)")}</span>
-        ${node.html ? `<pre>${escapeHtml(node.html)}</pre>` : ""}
-        ${node.fix ? `<p class="fix"><strong>Fix:</strong> <span style="white-space:pre-wrap">${escapeHtml(node.fix)}</span></p>` : ""}
-      </li>`
-    )
-    .join("\n");
   return `<details>
     <summary>
       <span class="issue-head">
@@ -387,10 +440,160 @@ function renderIssue(issue: Issue): string {
       <p>Rule <span class="selector">${escapeHtml(issue.ruleId)}</span></p>
       <p>${escapeHtml(issue.description)}</p>
       ${help}
-      ${nodes ? `<ol>${nodes}</ol>` : ""}
-      ${more > 0 ? `<p>…and ${more} more ${more === 1 ? "element" : "elements"}</p>` : ""}
+      ${renderNodes(issue.nodes, issue.count)}
     </div>
   </details>`;
+}
+
+interface FailurePage {
+  path: string;
+  count: number;
+  nodes: Issue["nodes"];
+}
+
+interface FailureGroup {
+  ruleId: string;
+  level: string;
+  impact: string;
+  help: string;
+  description: string;
+  helpUrl: string;
+  sc: Issue["sc"];
+  pages: FailurePage[];
+  elementCount: number;
+}
+
+interface ReviewPage {
+  path: string;
+  detail: string;
+  fix: string;
+  targets: string[];
+}
+
+interface ReviewGroup {
+  id: string;
+  level: string;
+  source: ReviewItem["source"];
+  help: string;
+  detail: string;
+  fix: string;
+  sc: ReviewItem["sc"];
+  pages: ReviewPage[];
+}
+
+function groupFailures(pages: AssessedPage[]): FailureGroup[] {
+  const groups = new Map<string, FailureGroup>();
+  for (const page of pages) {
+    if (page.currentLevel === "Error") {
+      continue;
+    }
+    for (const level of ["A", "AA", "AAA"] as const) {
+      for (const issue of page.fail[level]) {
+        let group = groups.get(issue.ruleId);
+        if (!group) {
+          group = {
+            ruleId: issue.ruleId,
+            level: issue.level,
+            impact: issue.impact,
+            help: issue.help,
+            description: issue.description,
+            helpUrl: issue.helpUrl,
+            sc: issue.sc,
+            pages: [],
+            elementCount: 0
+          };
+          groups.set(issue.ruleId, group);
+        }
+        if (impactRank(issue.impact) < impactRank(group.impact)) {
+          group.impact = issue.impact;
+        }
+        group.pages.push({ path: pagePath(page.url), count: issue.count, nodes: issue.nodes });
+        group.elementCount += issue.count;
+      }
+    }
+  }
+  return [...groups.values()].sort((left, right) => {
+    const byImpact = impactRank(left.impact) - impactRank(right.impact);
+    if (byImpact !== 0) {
+      return byImpact;
+    }
+    return right.pages.length - left.pages.length || left.help.localeCompare(right.help);
+  });
+}
+
+function groupReviews(pages: AssessedPage[]): ReviewGroup[] {
+  const groups = new Map<string, ReviewGroup>();
+  for (const page of pages) {
+    if (page.currentLevel === "Error") {
+      continue;
+    }
+    for (const level of ["A", "AA", "AAA"] as const) {
+      for (const item of page.review[level]) {
+        let group = groups.get(item.id);
+        if (!group) {
+          group = {
+            id: item.id,
+            level: item.level,
+            source: item.source,
+            help: item.help,
+            detail: item.detail,
+            fix: item.fix,
+            sc: item.sc,
+            pages: []
+          };
+          groups.set(item.id, group);
+        }
+        group.pages.push({
+          path: pagePath(page.url),
+          detail: item.detail,
+          fix: item.fix,
+          targets: item.targets
+        });
+      }
+    }
+  }
+  return [...groups.values()].sort(
+    (left, right) => right.pages.length - left.pages.length || left.help.localeCompare(right.help)
+  );
+}
+
+function renderNodes(nodes: Issue["nodes"], count: number): string {
+  const more = count - nodes.length;
+  const list = nodes
+    .map(
+      (node) => `<li>
+        <span class="selector">${escapeHtml(node.target || "(no selector)")}</span>
+        ${node.html ? `<pre>${escapeHtml(node.html)}</pre>` : ""}
+        ${node.fix ? `<p class="fix"><strong>Fix:</strong> <span style="white-space:pre-wrap">${escapeHtml(node.fix)}</span></p>` : ""}
+      </li>`
+    )
+    .join("\n");
+  return `${list ? `<ol>${list}</ol>` : ""}${more > 0 ? `<p>…and ${more} more ${more === 1 ? "element" : "elements"}</p>` : ""}`;
+}
+
+function pagePath(url: string): string {
+  try {
+    const parsed = new URL(url);
+    return `${parsed.pathname || "/"}${parsed.search}`;
+  } catch {
+    return url;
+  }
+}
+
+function impactRank(impact: string): number {
+  if (impact === "critical") {
+    return 0;
+  }
+  if (impact === "serious") {
+    return 1;
+  }
+  if (impact === "moderate") {
+    return 2;
+  }
+  if (impact === "minor") {
+    return 3;
+  }
+  return 4;
 }
 
 function renderReview(item: ReviewItem): string {
@@ -479,7 +682,7 @@ function renderCoverage(page: AssessedPage, index: number): string {
       </label>
     </div>
     <table class="coverage">
-      <caption class="visually-hidden">WCAG criteria for ${escapeHtml(page.name)}</caption>
+      <caption class="visually-hidden">WCAG criteria for ${escapeHtml(pagePath(page.url))}</caption>
       <thead>
         <tr>
           <th scope="col">Criterion</th>
@@ -642,6 +845,37 @@ const REPORT_SCRIPT = `(function () {
     }
   }
 
+  function showTab(name) {
+    var tabs = document.querySelectorAll("[data-tab]");
+    var panels = document.querySelectorAll("[data-panel]");
+    for (var index = 0; index < tabs.length; index += 1) {
+      var on = tabs[index].getAttribute("data-tab") === name;
+      tabs[index].setAttribute("aria-selected", on ? "true" : "false");
+    }
+    for (var panelIndex = 0; panelIndex < panels.length; panelIndex += 1) {
+      panels[panelIndex].hidden = panels[panelIndex].getAttribute("data-panel") !== name;
+    }
+  }
+
+  function filterPages() {
+    var select = document.getElementById("page-filter");
+    var value = select ? select.value : "all";
+    var list = sections();
+    for (var index = 0; index < list.length; index += 1) {
+      var url = list[index].getAttribute("data-page-url");
+      list[index].hidden = value !== "all" && url !== value;
+    }
+  }
+
+  function openPage(url) {
+    var select = document.getElementById("page-filter");
+    if (select) select.value = url;
+    filterPages();
+    showTab("details");
+    var section = sectionFor(url);
+    if (section && section.scrollIntoView) section.scrollIntoView();
+  }
+
   var saved = null;
   try {
     saved = JSON.parse(localStorage.getItem(key) || "null");
@@ -663,6 +897,28 @@ const REPORT_SCRIPT = `(function () {
       return;
     }
     if (target.hasAttribute("data-coverage-filter")) filterRows(target);
+    if (target.hasAttribute("data-page-filter")) filterPages();
+  });
+
+  document.addEventListener("click", function (event) {
+    var target = event.target;
+    if (!target || !target.closest) return;
+    var tab = target.closest("[data-tab]");
+    if (tab) {
+      showTab(tab.getAttribute("data-tab"));
+      return;
+    }
+    var opener = target.closest("[data-open-page]");
+    if (opener) {
+      event.preventDefault();
+      openPage(opener.getAttribute("data-open-page"));
+      return;
+    }
+    var back = target.closest("[data-show-tab]");
+    if (back) {
+      event.preventDefault();
+      showTab(back.getAttribute("data-show-tab"));
+    }
   });
 
   var save = document.getElementById("save-manual-marks");

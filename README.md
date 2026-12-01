@@ -357,12 +357,12 @@ npm run accessibility -- --url https://example.com --name "Home" --out reports/w
 
 | File | Contents |
 |---|---|
-| `report.html` | Summary, level journey, roadmap, review items, manual criteria |
+| `report.html` | WCAG report with Summary, Observations, and Details tabs |
 | `issues.csv` | One row per failing issue on each roadmap step |
 | `results.json` | Assessed data, including the keys used for the next run's trend |
 | `screenshots/page-N.png` | Visible area after the scan |
 
-With no `--out` and no `outputDir`, files go to `{OUTPUT_DIR}/wcag-level/{YYYY-MM-DD}/{HHmmss}/`. A second run in the same folder compares rule ids and shows a trend such as `A → A`.
+With no `--out` and no `outputDir`, files go to `{OUTPUT_DIR}/wcag-level/{YYYY-MM-DD}/{HHmmss}/`. A second run in the same folder still compares rule ids in `results.json`. The report is titled WCAG report and has Summary, Observations, and Details tabs. It does not show a trend.
 
 ### CI
 

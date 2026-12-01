@@ -4,6 +4,7 @@
  */
 
 import type { Page } from "playwright";
+import { presentFullscreen } from "./fullscreen.js";
 import { readDomChecks, type PageSignals, type RawCheck } from "./wcag-page-checks.js";
 import { scInfo, type Level, type ScInfo } from "./wcag-criteria.js";
 
@@ -184,6 +185,7 @@ async function checkReflow(page: Page): Promise<ExtraOutcome | null> {
     );
   } finally {
     await page.setViewportSize(viewport).catch(() => undefined);
+    await presentFullscreen(page);
   }
 }
 
@@ -227,6 +229,7 @@ async function checkOrientation(page: Page): Promise<ExtraOutcome[]> {
     ];
   } finally {
     await page.setViewportSize(viewport).catch(() => undefined);
+    await presentFullscreen(page);
   }
 }
 

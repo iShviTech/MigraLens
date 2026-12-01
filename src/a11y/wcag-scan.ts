@@ -9,6 +9,7 @@ import { chromium, firefox, webkit, type Browser, type BrowserContext, type Page
 import { openRealChrome, type RealChromeSession } from "./chrome-session.js";
 import { levelTagsFor, type WcagVersion } from "./wcag-criteria.js";
 import { dismissOverlays } from "./dismiss-overlays.js";
+import { presentFullscreen } from "./fullscreen.js";
 import { readApplicability, type PageApplicability } from "./wcag-applicability.js";
 import { runExtraChecks, type ExtraOutcome } from "./wcag-extra.js";
 import type { PageSignals } from "./wcag-page-checks.js";
@@ -112,7 +113,6 @@ export interface ScanOutput {
   rules: AxeRuleMeta[];
 }
 
-const VIEWPORT = { width: 1280, height: 720 };
 const SECURITY_CHECK_MESSAGE = "The page stayed on the security check and was not scanned.";
 const SECURITY_GIVE_UP_MS = 10_000;
 
@@ -156,7 +156,7 @@ export async function scanPages(config: WcagScanConfig, outputDir: string): Prom
   const rules = axe.getRules().map((rule) => ({ ruleId: rule.ruleId, tags: rule.tags ?? [] }));
   const enabledRules = rulesToForceEnable(rules, levelTags, config.includeExperimental === true);
   let browser = await launchBrowser(config);
-  let anon = await browser.newContext({ viewport: VIEWPORT, ignoreHTTPSErrors: true });
+  let anon = await browser.newContext({ viewport: null, ignoreHTTPSErrors: true });
   let realChrome: RealChromeSession | undefined;
   let loginContext: BrowserContext | undefined;
   let loginError: string | undefined;
@@ -248,7 +248,7 @@ export async function scanPages(config: WcagScanConfig, outputDir: string): Prom
     if (!loginContext) {
       loginContext = realChrome
         ? anon
-        : await browser.newContext({ viewport: VIEWPORT, ignoreHTTPSErrors: true });
+        : await browser.newContext({ viewport: null, ignoreHTTPSErrors: true });
       const page = await loginContext.newPage();
       try {
         await signIn(page, config.login, timeoutMs, realChrome ? undefined : SECURITY_GIVE_UP_MS);
@@ -315,7 +315,8 @@ async function launchBrowser(config: WcagScanConfig): Promise<Browser> {
   const executablePath = process.env.A11Y_BROWSER_PATH?.trim() || config.executablePath?.trim() || undefined;
   return browserType.launch({
     headless: config.headless !== false,
-    executablePath
+    executablePath,
+    args: name === "chromium" ? ["--start-fullscreen"] : undefined
   });
 }
 
@@ -358,7 +359,6 @@ async function scanOne(
   const started = Date.now();
   const page = useOpenPage ? openHttpPage(context) : await context.newPage();
   try {
-    await page.setViewportSize(VIEWPORT).catch(() => undefined);
     if (!useOpenPage) {
       await page.goto(pageConfig.url, { waitUntil: "load", timeout: timeoutMs });
     }
@@ -379,6 +379,7 @@ async function scanOne(
       await waitForPageReady(page, timeoutMs);
     }
     await dismissOverlays(page);
+    await presentFullscreen(page);
     const applicability = await readApplicability(page).catch(() => undefined);
 
     let builder = new AxeBuilder({ page }).options({
@@ -399,7 +400,7 @@ async function scanOne(
             maxTabs: config.maxTabs ?? 60,
             hasLogin: Boolean(config.login)
           });
-    await page.setViewportSize(VIEWPORT).catch(() => undefined);
+    await presentFullscreen(page);
     const screenshot = await saveScreenshot(page, outputDir, pageNumber);
 
     return {

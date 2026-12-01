@@ -34,7 +34,7 @@ export async function openRealChrome(startUrl: string): Promise<RealChromeSessio
       "--no-default-browser-check",
       "--disable-blink-features=AutomationControlled",
       "--remote-allow-origins=*",
-      "--window-size=1280,720",
+      "--start-fullscreen",
       startUrl
     ],
     { stdio: "ignore", detached: process.platform !== "win32" }
